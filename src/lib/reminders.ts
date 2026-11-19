@@ -1,4 +1,6 @@
 import type { Habit } from '@/types';
+import type { HabitsData, Op } from './ops';
+import { toKey } from './dates';
 
 // Lógica pura de recordatorios (HABITAT.md §7). La programación real vive en
 // notifications.ts; aquí solo se decide qué programar.
@@ -29,7 +31,27 @@ export function reminderContent(habit: Habit): { title: string; body: string } {
   return { title: habit.name, body: habit.description.trim() || fallback };
 }
 
+/** Categoría con el botón «Completar» (no en hábitos a dejar: marcar sería una recaída). */
+export const COMPLETE_CATEGORY = 'habit_complete';
+export const COMPLETE_ACTION = 'complete';
+
+export function reminderCategory(habit: Habit): string | undefined {
+  return habit.goal === 'quit' ? undefined : COMPLETE_CATEGORY;
+}
+
 /** Huella de lo programado: si no cambia, no hace falta reprogramar. */
 export function reminderFingerprint(habit: Habit): string {
-  return JSON.stringify([reminderTriggers(habit), reminderContent(habit)]);
+  return JSON.stringify([reminderTriggers(habit), reminderContent(habit), reminderCategory(habit) ?? null]);
+}
+
+/**
+ * Operación del botón «Completar»: marca hoy como hecho. Nunca desmarca
+ * (pulsarlo dos veces no deshace) y no aplica a hábitos a dejar ni borrados.
+ */
+export function completeTodayOp(data: HabitsData, habitId: string, today: Date): Op | null {
+  const habit = data.habits.find((h) => h.id === habitId);
+  if (!habit || habit.goal === 'quit') return null;
+  const day = toKey(today);
+  if (data.logs[habitId]?.has(day)) return null;
+  return { kind: 'setLog', habitId, day, done: true };
 }

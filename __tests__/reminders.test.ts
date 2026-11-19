@@ -1,5 +1,14 @@
-import { reminderContent, reminderFingerprint, reminderTriggers, toExpoWeekday } from '@/lib/reminders';
-import { habit } from './helpers';
+import {
+  COMPLETE_CATEGORY,
+  completeTodayOp,
+  reminderCategory,
+  reminderContent,
+  reminderFingerprint,
+  reminderTriggers,
+  toExpoWeekday,
+} from '@/lib/reminders';
+import type { Habit } from '@/types';
+import { d, habit, logs } from './helpers';
 
 describe('toExpoWeekday', () => {
   it('lunes = 2 … sábado = 7, domingo = 1', () => {
@@ -54,5 +63,40 @@ describe('reminderContent · hábito a dejar', () => {
       title: 'Fumar',
       body: 'Un día más sin hacerlo. ¡Sigue así!',
     });
+  });
+});
+
+describe('reminderCategory', () => {
+  it('«Completar» solo en hábitos a hacer', () => {
+    expect(reminderCategory(habit())).toBe(COMPLETE_CATEGORY);
+    expect(reminderCategory(habit({ goal: 'quit' }))).toBeUndefined();
+  });
+
+  it('la huella cambia si cambia la categoría', () => {
+    const h = habit({ reminderEnabled: true });
+    expect(reminderFingerprint(h)).not.toBe(reminderFingerprint({ ...h, goal: 'quit' }));
+  });
+});
+
+describe('completeTodayOp', () => {
+  const today = d('2026-11-19');
+  const data = (h: Habit, l = logs()) => ({ habits: [h], logs: { [h.id]: l }, subtypeLogs: { [h.id]: {} } });
+
+  it('marca hoy', () => {
+    expect(completeTodayOp(data(habit({ id: 'a' })), 'a', today)).toEqual({
+      kind: 'setLog',
+      habitId: 'a',
+      day: '2026-11-19',
+      done: true,
+    });
+  });
+
+  it('ya hecho hoy: no desmarca', () => {
+    expect(completeTodayOp(data(habit({ id: 'a' }), logs('2026-11-19')), 'a', today)).toBeNull();
+  });
+
+  it('hábito a dejar o inexistente: nada', () => {
+    expect(completeTodayOp(data(habit({ id: 'a', goal: 'quit' })), 'a', today)).toBeNull();
+    expect(completeTodayOp(data(habit({ id: 'a' })), 'b', today)).toBeNull();
   });
 });

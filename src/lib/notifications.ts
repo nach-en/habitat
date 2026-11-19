@@ -1,7 +1,14 @@
 import { Linking, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
-import { reminderContent, reminderFingerprint, reminderTriggers } from './reminders';
+import {
+  COMPLETE_ACTION,
+  COMPLETE_CATEGORY,
+  reminderCategory,
+  reminderContent,
+  reminderFingerprint,
+  reminderTriggers,
+} from './reminders';
 import type { Habit } from '@/types';
 
 // Recordatorios locales (HABITAT.md §7). En web ver notifications.web.ts.
@@ -33,6 +40,19 @@ function ensureChannel(): Promise<void> {
     importance: Notifications.AndroidImportance.HIGH,
   }).then(() => undefined);
   return channelReady;
+}
+
+let categoryReady: Promise<void> | null = null;
+/** Botón «Completar»: se atiende en segundo plano (reminderActions.ts), sin abrir la app. */
+function ensureCategory(): Promise<void> {
+  categoryReady ??= Notifications.setNotificationCategoryAsync(COMPLETE_CATEGORY, [
+    { identifier: COMPLETE_ACTION, buttonTitle: 'Completar', options: { opensAppToForeground: false } },
+  ])
+    .then(() => undefined)
+    .catch(() => {
+      categoryReady = null;
+    });
+  return categoryReady;
 }
 
 async function readScheduled(): Promise<Scheduled> {
@@ -71,7 +91,13 @@ async function cancelIds(ids: string[]): Promise<void> {
 
 async function schedule(habit: Habit): Promise<string[]> {
   await ensureChannel();
-  const content = { ...reminderContent(habit), data: { habitId: habit.id } };
+  await ensureCategory();
+  const categoryIdentifier = reminderCategory(habit);
+  const content = {
+    ...reminderContent(habit),
+    data: { habitId: habit.id },
+    ...(categoryIdentifier ? { categoryIdentifier } : {}),
+  };
   return Promise.all(
     reminderTriggers(habit).map(({ hour, minute, weekday }) =>
       Notifications.scheduleNotificationAsync({
