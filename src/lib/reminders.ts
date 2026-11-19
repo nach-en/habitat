@@ -8,9 +8,6 @@ import { toKey } from './dates';
 /** Disparo semanal (weekday 1 = domingo … 7 = sábado, como expo-notifications) o diario. */
 export type ReminderTrigger = { hour: number; minute: number; weekday?: number };
 
-export const DEFAULT_REMINDER_BODY = 'Es hora de tu hábito';
-export const DEFAULT_QUIT_REMINDER_BODY = 'Un día más sin hacerlo. ¡Sigue así!';
-
 /** dow propio (0 = lunes … 6 = domingo) → weekday de expo-notifications (1 = domingo). */
 export function toExpoWeekday(dow: number): number {
   return ((dow + 1) % 7) + 1;
@@ -26,9 +23,30 @@ export function reminderTriggers(habit: Habit): ReminderTrigger[] {
   return [{ hour, minute }];
 }
 
+/** Une nombres: «A», «A o B», «A, B o C». */
+function orList(names: string[]): string {
+  return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} o ${names[names.length - 1]}`;
+}
+
+/**
+ * Cuerpo cuando el hábito no tiene descripción: habla de ese hábito en concreto
+ * (su nombre, sus subtipos o su objetivo semanal) en vez de un texto genérico.
+ */
+export function reminderBody(habit: Habit): string {
+  const name = habit.name.trim();
+  if (habit.goal === 'quit') return `Un día más sin «${name}». ¡Sigue así!`;
+  const subtypes = habit.subtypes.filter((s) => !s.archived).map((s) => s.name.trim());
+  if (subtypes.length > 1) return `¿Hoy toca ${orList(subtypes)}?`;
+  if (habit.frequency === 'week') {
+    const n = habit.timesPerWeek;
+    return `¿Hoy toca «${name}»? Tu objetivo: ${n} ${n === 1 ? 'vez' : 'veces'} por semana.`;
+  }
+  return `¿Ya has hecho «${name}» hoy?`;
+}
+
+/** Título = nombre del hábito; cuerpo = su descripción o, si no tiene, `reminderBody`. */
 export function reminderContent(habit: Habit): { title: string; body: string } {
-  const fallback = habit.goal === 'quit' ? DEFAULT_QUIT_REMINDER_BODY : DEFAULT_REMINDER_BODY;
-  return { title: habit.name, body: habit.description.trim() || fallback };
+  return { title: habit.name, body: habit.description.trim() || reminderBody(habit) };
 }
 
 /** Categoría con el botón «Completar» (no en hábitos a dejar: marcar sería una recaída). */

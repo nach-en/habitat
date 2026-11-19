@@ -167,7 +167,7 @@ Casos mínimos de test: hábito nuevo sin registros, racha que cruza días no pr
 - Guardar el identificador de cada notificación para cancelarla o reprogramarla al editar o eliminar.
 - Pedir permiso de notificaciones la primera vez que se activa un recordatorio, no al abrir la app.
 - Si el permiso se deniega, mostrar un aviso con acceso a los ajustes del sistema y dejar el hábito funcionando sin recordatorio.
-- Texto de la notificación: título = nombre del hábito, cuerpo = descripción (o "Es hora de tu hábito" si está vacía).
+- Texto de la notificación: título = nombre del hábito, cuerpo = descripción (si está vacía, un texto sobre ese hábito: ver DECISIONS.md).
 
 ## 8. Diseño
 
