@@ -7,7 +7,8 @@ import {
   type WidgetTaskHandlerProps,
 } from 'react-native-android-widget';
 import { useHabits } from '@/store/habits';
-import { applyOp, type HabitsData } from '@/lib/ops';
+import { applyOp, type HabitsData, type Op } from '@/lib/ops';
+import { completeTodayOp } from '@/lib/reminders';
 import { toKey } from '@/lib/dates';
 import { enqueue, subscribeOutbox } from '@/lib/outbox';
 import { fromSnapshot, todayRows, todaySummary, toSnapshot, widgetClick, type WidgetClick } from '@/lib/widget';
@@ -75,15 +76,40 @@ async function toggle(click: WidgetClick): Promise<{ synced: Promise<void> }> {
     else if (op) s.toggleLog(click.habitId, toKey(today));
     return { synced: Promise.resolve() };
   }
+  return applyToSnapshot((data) => widgetClick(data, click, today));
+}
+
+/** Sin la app cargada: aplica la operación a la copia y la encola. */
+async function applyToSnapshot(build: (data: HabitsData) => Op | null): Promise<{ synced: Promise<void> }> {
   const raw = await AsyncStorage.getItem(SNAPSHOT_KEY).catch(() => null);
   const data = fromSnapshot(raw);
-  const op = widgetClick(data, click, today);
+  const op = build(data);
   if (!op) return { synced: Promise.resolve() };
   // Igual que en la app: primero en local y a la cola; el store la aplicará al recargar.
   await AsyncStorage.setItem(SNAPSHOT_KEY, toSnapshot(applyOp(data, op))).catch(() => {});
   const synced = waitForSync(SYNC_WAIT);
   void enqueue(op);
   return { synced };
+}
+
+/**
+ * Botón «Completar» de un recordatorio: marca hoy como hecho, también con la
+ * app cerrada (vía la copia del widget). Termina cuando se ha intentado enviar.
+ */
+export function completeToday(habitId: string): Promise<void> {
+  const run = queue.then(async () => {
+    const today = new Date();
+    const s = useHabits.getState();
+    if (s.status === 'ready' && s.account) {
+      if (completeTodayOp(s, habitId, today)) s.toggleLog(habitId, toKey(today));
+      return;
+    }
+    const { synced } = await applyToSnapshot((data) => completeTodayOp(data, habitId, today));
+    refresh();
+    await synced;
+  });
+  queue = run.catch(() => {});
+  return run;
 }
 
 /** Los toques se atienden de uno en uno, en orden. */
