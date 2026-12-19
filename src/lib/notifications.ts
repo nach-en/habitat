@@ -1,15 +1,14 @@
 import { Linking, Platform } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import {
   COMPLETE_ACTION,
   COMPLETE_CATEGORY,
-  reminderCategory,
-  reminderContent,
-  reminderFingerprint,
-  reminderTriggers,
+  diffReminders,
+  planReminders,
+  staleReminders,
+  type PlannedReminder,
 } from './reminders';
-import type { Habit } from '@/types';
+import type { HabitsData } from './ops';
 
 // Recordatorios locales (HABITAT.md §7). En web ver notifications.web.ts.
 
@@ -18,10 +17,8 @@ export const remindersSupported = true;
 export type PermissionResult = 'granted' | 'denied';
 
 const CHANNEL_ID = 'reminders';
-const KEY = 'habitat.reminders.v1';
-
-/** habitId → identificadores programados y huella de lo programado. */
-type Scheduled = Record<string, { ids: string[]; fingerprint: string }>;
+/** Avisos pendientes como mucho: Android admite 500 alarmas por app; iOS, 64 notificaciones. */
+const MAX_PENDING = Platform.OS === 'ios' ? 60 : 400;
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -55,18 +52,6 @@ function ensureCategory(): Promise<void> {
   return categoryReady;
 }
 
-async function readScheduled(): Promise<Scheduled> {
-  try {
-    return JSON.parse((await AsyncStorage.getItem(KEY)) ?? '{}') as Scheduled;
-  } catch {
-    return {};
-  }
-}
-
-async function writeScheduled(s: Scheduled): Promise<void> {
-  await AsyncStorage.setItem(KEY, JSON.stringify(s));
-}
-
 async function hasPermission(): Promise<boolean> {
   return (await Notifications.getPermissionsAsync()).granted;
 }
@@ -85,36 +70,26 @@ export function openSystemSettings(): void {
   void Linking.openSettings();
 }
 
-async function cancelIds(ids: string[]): Promise<void> {
-  await Promise.all(ids.map((id) => Notifications.cancelScheduledNotificationAsync(id).catch(() => {})));
+async function schedule({ id, habitId, day, at, title, body, category, fingerprint }: PlannedReminder): Promise<void> {
+  await Notifications.scheduleNotificationAsync({
+    identifier: id,
+    content: {
+      title,
+      body,
+      data: { habitId, day, fingerprint },
+      ...(category ? { categoryIdentifier: category } : {}),
+    },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: CHANNEL_ID },
+  });
 }
 
-async function schedule(habit: Habit): Promise<string[]> {
-  await ensureChannel();
-  await ensureCategory();
-  const categoryIdentifier = reminderCategory(habit);
-  const content = {
-    ...reminderContent(habit),
-    data: { habitId: habit.id },
-    ...(categoryIdentifier ? { categoryIdentifier } : {}),
-  };
-  return Promise.all(
-    reminderTriggers(habit).map(({ hour, minute, weekday }) =>
-      Notifications.scheduleNotificationAsync({
-        content,
-        trigger:
-          weekday === undefined
-            ? { type: Notifications.SchedulableTriggerInputTypes.DAILY, hour, minute, channelId: CHANNEL_ID }
-            : {
-                type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
-                weekday,
-                hour,
-                minute,
-                channelId: CHANNEL_ID,
-              },
-      }),
-    ),
-  );
+/** Como cada día es una notificación distinta, las no atendidas se acumularían. */
+async function dismissStale(): Promise<void> {
+  const shown = (await Notifications.getPresentedNotificationsAsync()).flatMap(({ request }) => {
+    const { habitId, day } = (request.content.data ?? {}) as { habitId?: unknown; day?: unknown };
+    return typeof habitId === 'string' && typeof day === 'string' ? [{ id: request.identifier, habitId, day }] : [];
+  });
+  await Promise.all(staleReminders(shown).map((id) => Notifications.dismissNotificationAsync(id)));
 }
 
 // Las operaciones se encadenan para que dos cambios seguidos no se pisen.
@@ -125,41 +100,45 @@ function serial<T>(fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
+/** Sincronización en cola sin empezar: si llegan más datos, se usa solo lo último. */
+let queued: { data: HabitsData; done: Promise<void> } | null = null;
+
 /**
- * Deja programados exactamente los recordatorios de `habits` (al guardar,
- * al cargar los datos o al cambiar de usuario). Cancela los de hábitos que
- * ya no están y no toca los que no han cambiado.
+ * Deja programados exactamente los avisos que tocan según `data` (al marcar,
+ * al guardar un hábito, al cargar los datos, al volver a la app y desde el
+ * widget). Compara con lo que ya tiene programado el sistema y no toca lo que
+ * no ha cambiado; también retira las repeticiones de versiones anteriores.
  */
-export function syncReminders(habits: Habit[]): Promise<void> {
-  return serial(async () => {
-    const scheduled = await readScheduled();
-    const granted = await hasPermission();
-    const next: Scheduled = {};
-
-    for (const habit of habits) {
-      const fingerprint = reminderFingerprint(habit);
-      const prev = scheduled[habit.id];
-      const wanted = granted && habit.reminderEnabled;
-      if (prev && prev.fingerprint === fingerprint && wanted && prev.ids.length > 0) {
-        next[habit.id] = prev;
-        continue;
-      }
-      if (prev) await cancelIds(prev.ids);
-      if (wanted) next[habit.id] = { ids: await schedule(habit), fingerprint };
+export function syncReminders(data: HabitsData): Promise<void> {
+  if (queued) {
+    queued.data = data;
+    return queued.done;
+  }
+  const job = { data, done: Promise.resolve() };
+  queued = job;
+  job.done = serial(async () => {
+    if (queued === job) queued = null;
+    const now = new Date();
+    const plan = (await hasPermission()) ? planReminders(job.data, now, MAX_PENDING) : [];
+    const pending = (await Notifications.getAllScheduledNotificationsAsync()).map(({ identifier, content }) => ({
+      id: identifier,
+      fingerprint: content.data?.fingerprint,
+    }));
+    const diff = diffReminders(pending, plan, now);
+    await Promise.all(diff.cancel.map((id) => Notifications.cancelScheduledNotificationAsync(id).catch(() => {})));
+    if (diff.schedule.length > 0) {
+      await ensureChannel();
+      await ensureCategory();
+      await Promise.all(diff.schedule.map(schedule));
     }
-
-    for (const [id, prev] of Object.entries(scheduled)) {
-      if (!(id in next) && !habits.some((h) => h.id === id)) await cancelIds(prev.ids);
-    }
-
-    await writeScheduled(next);
+    await dismissStale();
   });
+  return job.done;
 }
 
 /** Cancela todos los recordatorios (al cerrar sesión). */
 export function cancelAllReminders(): Promise<void> {
-  return serial(async () => {
-    await Notifications.cancelAllScheduledNotificationsAsync();
-    await writeScheduled({});
-  });
+  // Lo que se sincronice después no debe unirse a un trabajo anterior a esta cancelación.
+  queued = null;
+  return serial(() => Notifications.cancelAllScheduledNotificationsAsync());
 }

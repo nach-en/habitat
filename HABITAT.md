@@ -163,8 +163,8 @@ Casos mínimos de test: hábito nuevo sin registros, racha que cruza días no pr
 
 ## 7. Recordatorios
 
-- Al guardar un hábito con recordatorio activado, programar una notificación local repetitiva a la hora indicada. En `days`, una por cada día de la semana elegido; en `daily` y `week`, una diaria.
-- Guardar el identificador de cada notificación para cancelarla o reprogramarla al editar o eliminar.
+- Al guardar un hábito con recordatorio activado, programar avisos locales a la hora indicada para los próximos 14 días. En `days`, solo los días de la semana elegidos; en `daily` y `week`, a diario. No se avisa los días ya hechos ni, en `week`, el resto de una semana ya cumplida.
+- Identificar cada notificación por hábito y día, para cancelarla o reprogramarla al marcar, editar o eliminar.
 - Pedir permiso de notificaciones la primera vez que se activa un recordatorio, no al abrir la app.
 - Si el permiso se deniega, mostrar un aviso con acceso a los ajustes del sistema y dejar el hábito funcionando sin recordatorio.
 - Texto de la notificación: título = nombre del hábito, cuerpo = descripción (si está vacía, un texto sobre ese hábito: ver DECISIONS.md).

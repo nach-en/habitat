@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import { create } from 'zustand';
 import { randomUUID } from 'expo-crypto';
 import type { DayKey, Habit } from '@/types';
@@ -100,7 +101,8 @@ export const useHabits = create<HabitsState>()((set, get) => {
   const commit = (op: Op) => {
     set((s) => applyOp(s, op));
     void enqueue(op);
-    if (op.kind === 'upsertHabit' || op.kind === 'deleteHabit') void syncReminders(get().habits);
+    // Marcar un día quita su aviso y desmarcarlo lo devuelve.
+    if (op.kind !== 'reorderHabits') void syncReminders(get());
   };
 
   /** Antes de marcar un día anterior al inicio, adelanta `created_on` a ese día. */
@@ -124,6 +126,11 @@ export const useHabits = create<HabitsState>()((set, get) => {
       initialized = true;
 
       subscribeOutbox((sync) => set({ sync }));
+
+      // Al volver a la app (quizá otro día) se rellenan los avisos de los próximos días.
+      AppState.addEventListener('change', (state) => {
+        if (state === 'active' && get().status === 'ready') void syncReminders(get());
+      });
 
       // Se dispara al suscribirse (INITIAL_SESSION) y en cada entrada o salida.
       supabase.auth.onAuthStateChange((_event, session) => {
@@ -159,7 +166,7 @@ export const useHabits = create<HabitsState>()((set, get) => {
         set({ ...data, status: 'ready' });
         void flush();
         // Reprograma según los datos del servidor (cambios hechos en otro dispositivo).
-        void syncReminders(data.habits);
+        void syncReminders(data);
       } catch (e) {
         if (seq !== loadSeq) return;
         set({ status: 'error', loadError: messageOf(e) });

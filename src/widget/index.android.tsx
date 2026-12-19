@@ -9,6 +9,7 @@ import {
 import { useHabits } from '@/store/habits';
 import { applyOp, type HabitsData, type Op } from '@/lib/ops';
 import { completeTodayOp } from '@/lib/reminders';
+import { syncReminders } from '@/lib/notifications';
 import { toKey } from '@/lib/dates';
 import { enqueue, subscribeOutbox } from '@/lib/outbox';
 import { fromSnapshot, todayRows, todaySummary, toSnapshot, widgetClick, type WidgetClick } from '@/lib/widget';
@@ -79,17 +80,19 @@ async function toggle(click: WidgetClick): Promise<{ synced: Promise<void> }> {
   return applyToSnapshot((data) => widgetClick(data, click, today));
 }
 
-/** Sin la app cargada: aplica la operación a la copia y la encola. */
+/** Sin la app cargada: aplica la operación a la copia, la encola y ajusta los recordatorios. */
 async function applyToSnapshot(build: (data: HabitsData) => Op | null): Promise<{ synced: Promise<void> }> {
   const raw = await AsyncStorage.getItem(SNAPSHOT_KEY).catch(() => null);
   const data = fromSnapshot(raw);
   const op = build(data);
   if (!op) return { synced: Promise.resolve() };
   // Igual que en la app: primero en local y a la cola; el store la aplicará al recargar.
-  await AsyncStorage.setItem(SNAPSHOT_KEY, toSnapshot(applyOp(data, op))).catch(() => {});
-  const synced = waitForSync(SYNC_WAIT);
+  const next = applyOp(data, op);
+  await AsyncStorage.setItem(SNAPSHOT_KEY, toSnapshot(next)).catch(() => {});
+  const sent = waitForSync(SYNC_WAIT);
   void enqueue(op);
-  return { synced };
+  const reminders = syncReminders(next).catch(() => {});
+  return { synced: Promise.all([sent, reminders]).then(() => {}) };
 }
 
 /**
@@ -128,6 +131,9 @@ async function handle({ widgetInfo, widgetAction, clickAction, clickActionData, 
     }
   }
   renderWidget(await view(widgetInfo.width));
+  // Android lo redibuja cada 30 min: se aprovecha para que no se acaben los avisos sin abrir la app.
+  const data = await currentData();
+  if (data) await syncReminders(data).catch(() => {});
 }
 
 function refresh() {
