@@ -1,4 +1,4 @@
-import type { Habit } from '@/types';
+import type { HabitsData } from './ops';
 
 // En web, expo-notifications no programa notificaciones locales: el
 // recordatorio se guarda en el hábito y empieza a funcionar en la app Android.
@@ -13,6 +13,6 @@ export async function requestPermission(): Promise<PermissionResult> {
 
 export function openSystemSettings(): void {}
 
-export async function syncReminders(_habits: Habit[]): Promise<void> {}
+export async function syncReminders(_data: HabitsData): Promise<void> {}
 
 export async function cancelAllReminders(): Promise<void> {}
